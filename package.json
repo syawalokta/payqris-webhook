@@ -1,23 +1,27 @@
 {
   "name": "payqris-webhook",
   "version": "1.0.0",
-  "description": "Server penerima webhook open-source untuk PayQRIS. Siap deploy ke Vercel atau dijalankan mandiri di Node.js/VPS.",
+  "description": "Server penerima webhook PayQRIS. Bisa di Vercel, Railway, VPS, Docker, atau lokal.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js",
-    "test": "node test.js"
+    "dev": "node --watch server.js",
+    "test": "node --test"
   },
   "keywords": [
     "payqris",
     "webhook",
     "qris",
     "payment-gateway",
-    "vercel"
+    "vercel",
+    "railway"
   ],
   "author": "PayQRIS Community",
   "license": "MIT",
   "dependencies": {
     "dotenv": "^16.4.7"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }

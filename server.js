@@ -1,62 +1,77 @@
 "use strict";
 
-require("dotenv").config();
+// Server Node mandiri: untuk VPS, Railway, Render, Docker, atau lokal.
+// Vercel tidak memakai file ini (lihat api/webhook.js).
+
+try {
+  require("dotenv").config();
+} catch {
+  // dotenv opsional: di Railway/Docker variabel diisi dari platform.
+}
+
 const http = require("http");
-const handler = require("./api/webhook");
+const { handleWebhook } = require("./lib/webhook");
+const { readBody } = require("./lib/body");
+const { config } = require("./lib/config");
 
-const PORT = process.env.PORT || 3000;
+// URL webhook yang diterima. "/" juga diterima supaya cukup memasukkan
+// domain saja di dashboard PayQRIS.
+const WEBHOOK_PATHS = new Set(["/", "/api/webhook", "/webhook"]);
 
-const server = http.createServer((req, res) => {
-  let rawBody = "";
-
-  req.on("data", (chunk) => {
-    rawBody += chunk;
+function send(res, status, body) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(text),
+    "Cache-Control": "no-store",
   });
+  res.end(text);
+}
 
-  req.on("end", async () => {
-    let parsedBody = {};
-    if (rawBody) {
-      try {
-        parsedBody = JSON.parse(rawBody);
-      } catch {
-        parsedBody = rawBody;
-      }
-    }
-
-    req.body = parsedBody;
-
-    // Tambahkan helper express/vercel-like res.status().json()
-    res.status = function (code) {
-      res.statusCode = code;
-      return res;
-    };
-
-    res.json = function (data) {
-      res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify(data));
-      return res;
-    };
-
+function createServer() {
+  return http.createServer(async (req, res) => {
+    const path = (req.url || "/").split("?")[0].replace(/\/+$/, "") || "/";
     try {
-      await handler(req, res);
+      if (path === "/health" || path === "/healthz") return send(res, 200, { ok: true });
+      if (!WEBHOOK_PATHS.has(path)) return send(res, 404, { success: false, error: "Tidak ditemukan" });
+      let rawBody = null;
+      if (req.method === "POST") {
+        const declared = Number(req.headers["content-length"] || 0);
+        if (declared > config().maxBodyBytes) {
+          req.resume();
+          return send(res, 413, { success: false, error: "Body terlalu besar" });
+        }
+        rawBody = await readBody(req);
+      }
+      const result = await handleWebhook({ method: req.method, headers: req.headers, rawBody });
+      return send(res, result.status, result.body);
     } catch (err) {
-      console.error("[Server Error]", err);
-      res.statusCode = 500;
-      res.setHeader("Content-Type", "application/json");
-      res.end(
-        JSON.stringify({ success: false, error: "Internal Server Error" }),
-      );
+      if (err.status === 413) return send(res, 413, { success: false, error: "Body terlalu besar" });
+      console.error("[Server] Error:", err);
+      return send(res, 500, { success: false, error: "Terjadi kesalahan internal" });
     }
   });
-});
+}
 
-server.listen(PORT, () => {
-  console.log(`===============================================`);
-  console.log(`  PayQRIS Webhook Receiver Server Berjalan!`);
-  console.log(`  Port: http://localhost:${PORT}`);
-  console.log(`  Endpoint Webhook: http://localhost:${PORT}/api/webhook`);
-  console.log(
-    `  WEBHOOK_SECRET: ${process.env.WEBHOOK_SECRET ? "Terpasang (OK)" : "BELUM DIATUR (!)"}`,
-  );
-  console.log(`===============================================`);
-});
+if (require.main === module) {
+  const port = Number(process.env.PORT) || 3000;
+  // 0.0.0.0 supaya bisa diakses dari luar container (Railway, Docker, VPS).
+  const host = process.env.HOST || "0.0.0.0";
+  const server = createServer();
+  server.listen(port, host, () => {
+    console.log(`PayQRIS Webhook Receiver jalan di http://${host}:${port}`);
+    console.log(`  Webhook : POST /api/webhook (atau /)`);
+    console.log(`  Health  : GET /health`);
+    console.log(`  Secret  : ${config().secret ? "terpasang" : "BELUM DIISI (WEBHOOK_SECRET)"}`);
+  });
+  // Berhenti dengan rapi saat platform/systemd/pm2 mengirim SIGTERM.
+  const stop = (sig) => {
+    console.log(`${sig} diterima, menutup server...`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 10000).unref();
+  };
+  process.on("SIGTERM", () => stop("SIGTERM"));
+  process.on("SIGINT", () => stop("SIGINT"));
+}
+
+module.exports = { createServer };

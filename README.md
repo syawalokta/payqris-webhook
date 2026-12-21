@@ -1,189 +1,184 @@
-# ⚡ PayQRIS Webhook Receiver
+# PayQRIS Webhook Receiver
 
-Server penerima (*receiver*) webhook open-source resmi dan siap pakai untuk ekosistem **[PayQRIS](https://payqris.id)**. Didesain sangat ringan, aman, dan dapat langsung di-deploy secara gratis ke **Vercel** hanya dalam 1 menit, atau dijalankan mandiri di Node.js / VPS / Docker.
+Server penerima webhook untuk [PayQRIS](https://payqris.id). Memverifikasi signature, menolak event duplikat, lalu menjalankan logika aplikasi Anda di `handlers.js`. Bisa dijalankan di **Vercel**, **Railway**, **VPS**, **Docker**, atau **lokal**.
 
-Project ini dibuat agar developer, pemilik bot (Telegram, Discord, WhatsApp), maupun pemilik website tidak perlu membuat kode penerima webhook dari awal.
+- Dokumentasi webhook: https://payqris.id/docs#webhooks
+- Dashboard merchant: https://payqris.id/dashboard
 
-- 🌐 **Website Resmi:** [https://payqris.id](https://payqris.id)
-- 📖 **Dokumentasi API & Webhook:** [https://payqris.id/docs#webhooks](https://payqris.id/docs#webhooks)
-- 📊 **Dashboard Merchant:** [https://payqris.id/dashboard](https://payqris.id/dashboard)
+## Fitur
 
----
+- Verifikasi `X-Signature` (HMAC-SHA256) dari body mentah yang dikirim PayQRIS.
+- Event duplikat tidak diproses dua kali (PayQRIS mengirim ulang sampai 4 kali bila tidak mendapat balasan 2xx dalam 10 detik).
+- Kalau logika aplikasi gagal, receiver membalas 500 supaya PayQRIS mengirim ulang.
+- Notifikasi Telegram (opsional) dan forward ke backend lain (opsional), dengan batas waktu supaya balasan ke PayQRIS tidak terlambat.
+- Batas ukuran body 64 KB, endpoint `/health` untuk health check.
+- Tanpa dependensi selain `dotenv` (opsional). Butuh Node.js 18 ke atas.
 
-## ✨ Fitur Utama
-
-- 🔒 **Verifikasi HMAC-SHA256 Signature Otomatis**: Memverifikasi header `X-Signature` sesuai standar keamanan PayQRIS menggunakan `WEBHOOK_SECRET` Anda.
-- 🚀 **Vercel Serverless Ready**: Tinggal deploy ke Vercel tanpa perlu konfigurasi server yang rumit.
-- 💻 **Bisa Berjalan Mandiri (Standalone Node.js)**: Mendukung `npm start` untuk pengujian lokal (Localhost) maupun hosting di VPS/Docker/Railway.
-- 🤖 **Integrasi Bot & Website Fleksibel**:
-  - Tempat khusus di `handlers.js` untuk meletakkan logika aplikasi (tambah saldo user bot, update database order, aktivasi langganan).
-  - Dilengkapi fitur opsional kirim notifikasi instan ke **Telegram Bot**.
-  - Dilengkapi fitur opsional **Forward Webhook** (`FORWARD_URL`) untuk meneruskan webhook ke endpoint internal lainnya.
-- 🛡️ **Kompatibel Penuh dengan PayQRIS**: Mendukung validasi HTTPS dan SSRF protection yang diwajibkan oleh server `https://payqris.id`.
-- 📦 **Nol Dependensi Berat**: Hanya memerlukan Node.js bawaan (`crypto`, `http`, `fetch`).
-
----
-
-## 📁 Struktur Project
+## Struktur
 
 ```text
-webhook/
-├── api/
-│   └── webhook.js      # Serverless function untuk Vercel (/api/webhook)
-├── handlers.js         # Logika penanganan event & verifikasi signature
-├── server.js           # Server standalone untuk lokal / VPS / Docker
-├── vercel.json         # Konfigurasi routing Vercel
-├── .env.example        # Template konfigurasi environment
-├── package.json
-├── test.js             # Skrip test otomatis verifikasi signature
-└── README.md
+api/webhook.js        Fungsi Vercel
+server.js             Server Node (VPS, Railway, Docker, lokal)
+handlers.js           Tempat logika aplikasi Anda
+lib/                  Inti receiver (signature, duplikat, notifikasi)
+railway.json          Konfigurasi Railway
+Dockerfile            Image Docker
+ecosystem.config.js   Konfigurasi PM2
+vercel.json           Routing Vercel
+test/                 Test otomatis (npm test)
 ```
 
----
+## Konfigurasi
 
-## 🚀 Cara 1: Deploy ke Vercel (Paling Direkomendasikan)
+| Variabel | Wajib | Keterangan |
+| --- | --- | --- |
+| `WEBHOOK_SECRET` | Ya | Webhook Secret dari dashboard PayQRIS (menu Webhook) |
+| `PORT` | – | Port server (default 3000). Railway mengisinya otomatis |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | – | Kirim notifikasi Telegram saat pembayaran lunas |
+| `FORWARD_URL` | – | Teruskan webhook (body dan signature asli) ke URL lain |
+| `OUTBOUND_TIMEOUT_MS` | – | Batas waktu kirim ke Telegram/forward, default 4000 |
+| `DEDUPE_TTL_HOURS` | – | Lama event diingat untuk menolak duplikat, default 24 |
 
-1. **Upload / Push folder ini ke repository GitHub Anda.**
-2. Buka dashboard [Vercel](https://vercel.com/) lalu klik **Add New Project**.
-3. Import repository GitHub Anda.
-4. Pada bagian **Environment Variables**, tambahkan:
-   - `WEBHOOK_SECRET`: Secret webhook yang Anda dapatkan dari [Dashboard PayQRIS](https://payqris.id/dashboard) (Menu *Webhook Settings*).
-   - *(Opsional)* `TELEGRAM_BOT_TOKEN`: Token bot Telegram Anda.
-   - *(Opsional)* `TELEGRAM_CHAT_ID`: ID chat / channel Telegram untuk notifikasi.
-   - *(Opsional)* `FORWARD_URL`: URL internal jika ingin webhook diteruskan.
-5. Klik **Deploy**.
-6. Selesai! URL webhook Anda akan aktif dengan format HTTPS:
-   ```text
-   https://project-anda.vercel.app/api/webhook
-   ```
-   *(atau cukup `https://project-anda.vercel.app` karena sudah di-rewrite di `vercel.json`).*
+## Deploy
 
----
+URL webhook yang diterima: `/api/webhook`, `/webhook`, atau `/` (domain saja). PayQRIS hanya mengirim ke URL **HTTPS** publik.
 
-## 💻 Cara 2: Menjalankan di Lokal / VPS / Docker
+### Vercel
 
-1. **Clone repository dan masuk ke folder:**
-   ```bash
-   cd webhook
-   ```
+1. Push repo ini ke GitHub, lalu di Vercel pilih **Add New Project** dan import repo-nya.
+2. Isi environment variable (minimal `WEBHOOK_SECRET`), lalu **Deploy**.
+3. URL webhook: `https://nama-project.vercel.app/api/webhook`.
 
-2. **Salin template konfigurasi:**
-   ```bash
-   cp .env.example .env
-   ```
+### Railway
 
-3. **Edit file `.env` dan masukkan secret Anda:**
-   ```env
-   WEBHOOK_SECRET=masukkan_webhook_secret_dari_payqris
-   PORT=3000
-   ```
+1. Di Railway pilih **New Project → Deploy from GitHub repo** dan pilih repo ini.
+2. Buka tab **Variables**, isi `WEBHOOK_SECRET` (dan variabel opsional bila perlu). `PORT` tidak perlu diisi.
+3. Buka **Settings → Networking → Generate Domain**.
+4. URL webhook: `https://nama-app.up.railway.app/api/webhook`.
 
-4. **Jalankan server:**
-   ```bash
-   node server.js
-   ```
-   Server akan aktif di `http://localhost:3000/api/webhook`.
+`railway.json` sudah mengatur perintah start (`node server.js`) dan health check ke `/health`.
 
-> **Catatan Penting untuk Pengujian Lokal:**  
-> PayQRIS mewajibkan Callback URL menggunakan protokol **HTTPS** publik yang aman. Jika Anda menguji di localhost, gunakan tunnel seperti [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) atau [ngrok]:
-> ```bash
-> ngrok http 3000
-> ```
-> Salin URL `https://xxxx.ngrok-free.app/api/webhook` ke Dashboard PayQRIS.
+### VPS
 
----
+```bash
+git clone https://github.com/syawalokta/payqris-webhook.git
+cd payqris-webhook
+npm install --omit=dev
+cp .env.example .env    # isi WEBHOOK_SECRET
+npm i -g pm2
+pm2 start ecosystem.config.js
+pm2 save && pm2 startup  # jalan otomatis setelah reboot
+```
 
-## ⚙️ Cara Menghubungkan ke Dashboard PayQRIS
+Pasang HTTPS di depannya dengan reverse proxy, misalnya Caddy (sertifikat otomatis):
 
-1. Masuk ke **[Dashboard Merchant PayQRIS](https://payqris.id/dashboard)**.
-2. Masuk ke menu **Webhook Settings**.
-3. Centang opsi **Aktifkan Webhook**.
-4. Masukkan **Webhook URL** Anda:
-   ```text
-   https://project-anda.vercel.app/api/webhook
-   ```
-5. Simpan pengaturan, lalu salin **Webhook Secret** Anda.
-6. Masukkan webhook secret tersebut ke Environment Variable (`WEBHOOK_SECRET`) di Vercel atau file `.env`.
-7. Klik tombol **Kirim Tes Webhook** di Dashboard PayQRIS.
-   - Jika berhasil, Dashboard PayQRIS akan menampilkan respon `HTTP 200` dan log status `TEST KONEKSI BERHASIL`.
-
----
-
-## 🛠️ Menyesuaikan Logika Aplikasi (Custom Logic)
-
-Buka file [`handlers.js`](./handlers.js). Anda dapat menambahkan kode untuk website atau bot Anda pada fungsi yang telah disediakan:
-
-```javascript
-// handlers.js
-
-async function onPaymentPaid(data) {
-  console.log(`Invoice ${data.invoice_id} lunas!`);
-
-  // CONTOH 1: Update Database Website Anda (Prisma, MySQL, PostgreSQL, MongoDB, dsb)
-  // await db.orders.update({
-  //   where: { invoiceId: data.invoice_id },
-  //   data: { status: 'PAID' }
-  // });
-
-  // CONTOH 2: Berikan produk/saldo ke pengguna Bot Telegram / Discord
-  // await bot.telegram.sendMessage(userTelegramId, `Pembayaran ${formatRupiah(data.pay_amount)} berhasil! Saldo bertambah.`);
+```text
+webhook.domain-anda.com {
+  reverse_proxy 127.0.0.1:3000
 }
 ```
 
----
+atau Nginx:
 
-## 📋 Spesifikasi Payload Webhook PayQRIS
+```nginx
+server {
+  server_name webhook.domain-anda.com;
+  location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+  }
+}
+```
 
-Sesuai dokumentasi resmi di [https://payqris.id/docs#webhooks](https://payqris.id/docs#webhooks):
+lalu `certbot --nginx -d webhook.domain-anda.com`. URL webhook: `https://webhook.domain-anda.com/api/webhook`.
 
-### Headers yang Dikirimkan PayQRIS:
-| Header | Keterangan |
-| :--- | :--- |
-| `Content-Type` | `application/json` |
-| `X-Event` | Jenis event (`payment.paid`, `payment.pending`, `payment.failed`, `payment.expired`, `webhook.test`) |
-| `X-Signature` | HMAC-SHA256 signature payload yang di-hash menggunakan `WEBHOOK_SECRET` Anda |
+### Docker
 
-### Contoh Payload JSON (`payment.paid`):
+```bash
+docker build -t payqris-webhook .
+docker run -d --name payqris-webhook --restart unless-stopped \
+  -p 3000:3000 --env-file .env payqris-webhook
+```
+
+### Lokal
+
+```bash
+npm install
+cp .env.example .env    # isi WEBHOOK_SECRET
+npm run dev
+```
+
+Server jalan di `http://localhost:3000`. Karena PayQRIS butuh HTTPS publik, buka lewat tunnel, misalnya `cloudflared tunnel --url http://localhost:3000` atau `ngrok http 3000`, lalu pakai URL HTTPS-nya + `/api/webhook`.
+
+## Hubungkan ke PayQRIS
+
+1. Buka dashboard PayQRIS, menu **Webhook**.
+2. Aktifkan webhook dan isi **Webhook URL** dengan URL dari langkah deploy.
+3. Salin **Webhook Secret** ke variabel `WEBHOOK_SECRET`, lalu restart/redeploy.
+4. Klik **Kirim Tes Webhook**. Hasilnya harus `HTTP 200`.
+
+## Logika aplikasi
+
+Tulis kode Anda di `handlers.js`:
+
+```js
+async function onPaymentPaid(data) {
+  // Tandai lunas hanya kalau belum lunas, lalu beri produk/saldo
+  // hanya kalau ada baris yang berubah.
+  const updated = await db.query(
+    "UPDATE orders SET status = 'PAID' WHERE invoice_id = $1 AND status <> 'PAID'",
+    [data.invoice_id],
+  );
+  if (updated.rowCount) await kirimProduk(data.merchant_reference_id);
+}
+```
+
+- **Buat logika aman dipanggil dua kali.** Receiver sudah menolak duplikat, tapi catatannya disimpan di memori. Di Vercel (serverless) dan saat server restart, catatan itu bisa hilang. Pengecekan status di database seperti contoh di atas adalah pengaman yang sebenarnya.
+- Kalau fungsi melempar error, receiver membalas 500 dan PayQRIS mengirim ulang nanti.
+- Jalankan VPS/PM2 dengan **satu proses** (`instances: 1`) supaya pencegah duplikat bawaan bekerja. Untuk banyak instance, pasang store bersama lewat `require("./lib/dedupe").setStore(...)` (objek dengan `begin`, `finish`, `release`).
+
+Event yang ditangani: `payment.paid`, `payment.pending`, `payment.expired`, `payment.failed`, `payment.cancelled`, `webhook.test`.
+
+## Balasan ke PayQRIS
+
+| Status | Arti |
+| --- | --- |
+| 200 | Diproses, atau duplikat yang sudah diproses (`"duplicate": true`) |
+| 400 | Body bukan JSON |
+| 401 | Signature tidak valid |
+| 409 | Event yang sama sedang diproses; PayQRIS akan mencoba lagi |
+| 413 | Body lebih dari 64 KB |
+| 500 | `WEBHOOK_SECRET` belum diisi, atau logika aplikasi gagal |
+
+## Contoh payload (`payment.paid`)
+
+Header: `Content-Type: application/json`, `X-Event: payment.paid`, `X-Signature: <hmac-sha256 hex>`.
+
 ```json
 {
   "event": "payment.paid",
   "merchant_name": "Toko Anda",
-  "invoice_id": "8a3f91c2b5d4e6f7",
-  "reference_id": "QRIS-20261022-8A3F91",
+  "invoice_id": "INV-20261221-482913",
+  "reference_id": "REF-20261221-118204",
   "merchant_reference_id": "ORDER-10023",
   "amount": 50000,
   "unique_code": 142,
   "pay_amount": 50142,
+  "fee_amount": 351,
+  "net_amount": 49791,
   "status": "paid",
-  "created_at": "22/10/2026, 00.15.00 WIB",
-  "paid_at": "22/10/2026, 00.16.20 WIB",
-  "expired_at": "22/10/2026, 00.30.00 WIB"
+  "created_at": "2026-12-21T01:15:00.000Z",
+  "paid_at": "2026-12-21T01:16:20.000Z",
+  "expired_at": "2026-12-21T01:30:00.000Z"
 }
 ```
 
----
+## Test
 
-## 🧪 Pengujian Sendiri
-
-Untuk memastikan receiver Anda siap dan signature verification berjalan normal:
 ```bash
-node test.js
-```
-Output:
-```text
-=== Testing PayQRIS Webhook Receiver ===
-1. Valid Signature Test: PASSED (OK)
-2. Invalid Signature Rejection Test: PASSED (OK)
-3. Altered Payload Rejection Test: PASSED (OK)
-4. Testing Event Dispatcher:
-[PAYMENT PAID] Invoice INV-20261022-001 lunas sebesar Rp 50.321
-5. Testing webhook.test Event:
-[WEBHOOK TEST] Tes webhook berhasil diterima dari Toko Antigravity
-
->>> ALL TESTS PASSED SUCCESSFULLY! <<<
+npm test
 ```
 
----
+## Lisensi
 
-## 📄 Lisensi
-Project ini berlisensi **MIT**. Bebas digunakan, dimodifikasi, dan didistribusikan untuk keperluan personal maupun komersial oleh merchant PayQRIS.
+MIT
