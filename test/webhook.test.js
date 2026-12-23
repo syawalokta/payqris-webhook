@@ -248,3 +248,18 @@ test("vercel: handler membaca body mentah dari stream", async () => {
   assert.equal(res2.statusCode, 200);
   assert.deepEqual(paid, ["INV-VERCEL", "INV-PARSED"]);
 });
+
+test("vercel: server.js yang di-import mengekspor fungsi (req, res)", async () => {
+  // Preset "Node" di Vercel meng-import server.js dan memanggil ekspornya.
+  const exported = require("../server");
+  assert.equal(typeof exported, "function");
+  const srv = require("node:http").createServer(exported);
+  await new Promise((r) => srv.listen(0, r));
+  try {
+    const res = await fetch(`http://127.0.0.1:${srv.address().port}/`);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).status, "online");
+  } finally {
+    srv.close();
+  }
+});

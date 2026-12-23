@@ -1,7 +1,9 @@
 "use strict";
 
 // Server Node mandiri: untuk VPS, Railway, Render, Docker, atau lokal.
-// Vercel tidak memakai file ini (lihat api/webhook.js).
+// Vercel biasanya memakai api/webhook.js, tapi preset "Node" di Vercel memakai
+// file ini. Di sana file ini di-import, bukan dijalankan, jadi yang diekspor
+// harus fungsi (req, res).
 
 try {
   require("dotenv").config();
@@ -28,30 +30,30 @@ function send(res, status, body) {
   res.end(text);
 }
 
-function createServer() {
-  return http.createServer(async (req, res) => {
-    const path = (req.url || "/").split("?")[0].replace(/\/+$/, "") || "/";
-    try {
-      if (path === "/health" || path === "/healthz") return send(res, 200, { ok: true });
-      if (!WEBHOOK_PATHS.has(path)) return send(res, 404, { success: false, error: "Tidak ditemukan" });
-      let rawBody = null;
-      if (req.method === "POST") {
-        const declared = Number(req.headers["content-length"] || 0);
-        if (declared > config().maxBodyBytes) {
-          req.resume();
-          return send(res, 413, { success: false, error: "Body terlalu besar" });
-        }
-        rawBody = await readBody(req);
+async function handler(req, res) {
+  const path = (req.url || "/").split("?")[0].replace(/\/+$/, "") || "/";
+  try {
+    if (path === "/health" || path === "/healthz") return send(res, 200, { ok: true });
+    if (!WEBHOOK_PATHS.has(path)) return send(res, 404, { success: false, error: "Tidak ditemukan" });
+    let rawBody = null;
+    if (req.method === "POST") {
+      const declared = Number(req.headers["content-length"] || 0);
+      if (declared > config().maxBodyBytes) {
+        req.resume();
+        return send(res, 413, { success: false, error: "Body terlalu besar" });
       }
-      const result = await handleWebhook({ method: req.method, headers: req.headers, rawBody });
-      return send(res, result.status, result.body);
-    } catch (err) {
-      if (err.status === 413) return send(res, 413, { success: false, error: "Body terlalu besar" });
-      console.error("[Server] Error:", err);
-      return send(res, 500, { success: false, error: "Terjadi kesalahan internal" });
+      rawBody = await readBody(req);
     }
-  });
+    const result = await handleWebhook({ method: req.method, headers: req.headers, rawBody });
+    return send(res, result.status, result.body);
+  } catch (err) {
+    if (err.status === 413) return send(res, 413, { success: false, error: "Body terlalu besar" });
+    console.error("[Server] Error:", err);
+    return send(res, 500, { success: false, error: "Terjadi kesalahan internal" });
+  }
 }
+
+const createServer = () => http.createServer(handler);
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;
@@ -74,4 +76,5 @@ if (require.main === module) {
   process.on("SIGINT", () => stop("SIGINT"));
 }
 
-module.exports = { createServer };
+module.exports = handler;
+module.exports.createServer = createServer;
